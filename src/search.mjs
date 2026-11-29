@@ -8,6 +8,9 @@ import { phase1Heuristic, phase2Heuristic } from './prune.mjs';
 const PATH1 = new Int8Array(40), PATH2 = new Int8Array(40), BEST = new Int8Array(40);
 const ORDER_M = new Int8Array(40 * 10), ORDER_C = new Int32Array(40 * 10);
 const ORDER_E = new Int32Array(40 * 10), ORDER_S = new Int32Array(40 * 10), ORDER_H = new Int8Array(40 * 10);
+const P1_ORDER_M = new Int8Array(40 * 18), P1_ORDER_T = new Int16Array(40 * 18);
+const P1_ORDER_F = new Int16Array(40 * 18), P1_ORDER_S = new Int16Array(40 * 18);
+const P1_ORDER_H = new Int8Array(40 * 18);
 
 function allowed(face, previous) {
   if (previous < 0) return true;
@@ -99,11 +102,28 @@ export function solve(cube, nodeBudget) {
         phase2(state, targetDepth, previous, inverseView);
         return;
       }
-      const tb = t * 18, fb = f * 18, sb = s * 18;
+      const tb = t * 18, fb = f * 18, sb = s * 18, base = (targetDepth - remaining) * 18;
+      let count = 0;
       for (let move = 0; move < 18; move++) {
         if (!allowed(FACE_OF[move], previous)) continue;
+        const nt = twistMove[tb + move], nf = flipMove[fb + move], ns = sliceMove[sb + move];
+        const nh = phase1Heuristic(nt, nf, ns);
+        let at = count++;
+        while (at > 0 && P1_ORDER_H[base + at - 1] > nh) {
+          P1_ORDER_H[base + at] = P1_ORDER_H[base + at - 1];
+          P1_ORDER_M[base + at] = P1_ORDER_M[base + at - 1];
+          P1_ORDER_T[base + at] = P1_ORDER_T[base + at - 1];
+          P1_ORDER_F[base + at] = P1_ORDER_F[base + at - 1];
+          P1_ORDER_S[base + at] = P1_ORDER_S[base + at - 1];
+          at--;
+        }
+        P1_ORDER_H[base + at] = nh; P1_ORDER_M[base + at] = move;
+        P1_ORDER_T[base + at] = nt; P1_ORDER_F[base + at] = nf; P1_ORDER_S[base + at] = ns;
+      }
+      for (let i = 0; i < count; i++) {
+        const move = P1_ORDER_M[base + i];
         PATH1[targetDepth - remaining] = move;
-        visit(twistMove[tb + move], flipMove[fb + move], sliceMove[sb + move], remaining - 1, move);
+        visit(P1_ORDER_T[base + i], P1_ORDER_F[base + i], P1_ORDER_S[base + i], remaining - 1, move);
         if (stopped) return;
       }
     }

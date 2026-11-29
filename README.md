@@ -26,10 +26,10 @@ node test/score.mjs /path/to/kit/program/scorer/checker
 
 ## Current measurements
 
-On this workspace, paired pruning table initialization took about 0.75–0.80 s.
-The first practice instance solved in 16 moves; the second solved in 20 moves
-under the 14-million-node per-cube budget. The practice run then stopped on the
-third instance without finding a verified solution within its budget. The full
-practice score, full runtime, and fixed-seed extra-set averages have therefore
-not been measured. The current search still needs more work before it meets the
-requested all-cube fallback and score targets.
+On this workspace, paired pruning table initialization took about 0.71–0.80 s.
+Instances `i001` and `i002` solved in 16 and 20 moves (812.5 and 650 points,
+with pars 14 and 15). The practice harness then stopped on `i003` without a
+verified solution within its 14-million-node budget. That partial harness run
+took 3.78 s. The full practice score, repeat-run comparison, and fixed-seed
+extra-set averages have therefore not been measured. The current search still
+needs work before it meets the requested all-cube fallback and score targets.
