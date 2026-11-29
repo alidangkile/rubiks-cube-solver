@@ -39,11 +39,8 @@ export function rotateFacelets(text) {
   return out.join('');
 }
 
-/**
- * The views of a (valid) facelet string: rotations 0..2, each as the cube and as its inverse.
- * With identityOnly, just the cube itself (the plain, un-rotated, un-inverted problem).
- */
-export function buildViews(text, identityOnly = false) {
+/** The six views of a (valid) facelet string: rotations 0..2, each as the cube and as its inverse. */
+export function buildViews(text) {
   const views = [];
   let current = text;
   for (let r = 0; r < 3; r++) {
@@ -51,7 +48,6 @@ export function buildViews(text, identityOnly = false) {
     if (!cube) throw new Error(`rotated cube is invalid: ${error}`);
     views.push({ cube, rotation: r, inverse: false });
     views.push({ cube: inverseCube(cube), rotation: r, inverse: true });
-    if (identityOnly) return views.slice(0, 1);
     current = rotateFacelets(current);
   }
   return views;

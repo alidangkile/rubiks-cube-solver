@@ -14,6 +14,12 @@ const SET_SEARCH_SECONDS = 25;
 export const SET_NODE_BUDGET = (SET_SEARCH_SECONDS * BOX_NODES_PER_SECOND) / GRADER_SLOWDOWN;
 /** No single cube gets more than this, however few cubes there are: extra nodes barely shorten a solution. */
 export const PER_CUBE_NODE_CAP = 40_000_000;
+/**
+ * Hard ceiling on the nodes the whole set may ever cost, first-solution overruns and fallbacks included: 40 s of search
+ * at the 2x slower grader, leaving 20 s of the 60 s wall for start-up, tables and slack. Divided evenly per cube.
+ */
+const HARD_SEARCH_SECONDS = 40;
+export const SET_HARD_NODE_LIMIT = (HARD_SEARCH_SECONDS * BOX_NODES_PER_SECOND) / GRADER_SLOWDOWN;
 /** If the main search yields no valid answer, the identity-view retry may spend this share of a cube's budget more. */
 export const FALLBACK_SHARE = 1 / 5;
 
@@ -26,4 +32,9 @@ export const FULL_SCORE_LENGTH = SHORTEST_SCRAMBLE - PAR_MARGIN;
 /** A cube's own node budget: its share of the set budget, capped, and independent of every other cube's work. */
 export function nodeBudgetPerCube(cubeCount, setBudget = SET_NODE_BUDGET) {
   return Math.min(PER_CUBE_NODE_CAP, Math.floor(setBudget / Math.max(1, cubeCount)));
+}
+
+/** The most one cube may ever cost in total (main search overrun plus fallback), whatever the set size. */
+export function hardNodeLimitPerCube(cubeCount, hardLimit = SET_HARD_NODE_LIMIT) {
+  return Math.floor(hardLimit / Math.max(1, cubeCount));
 }

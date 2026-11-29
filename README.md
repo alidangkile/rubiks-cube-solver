@@ -31,10 +31,15 @@ node test/score.mjs /path/to/kit/program/scorer/checker   # scores with the kit'
 - **Independent cubes**: a cube's answer depends only on that cube and the budget, never on other cubes. (An earlier
   version passed unused nodes on to later cubes; in practice every cube used its whole share, so it bought nothing.)
 - **Starved budgets**: a cube with no answer yet is searched past its budget (up to 4x, at least 3 M nodes) until the
-  first valid solution exists, then improved within the budget. If the six-view answer fails replay, the search is
-  retried on the plain cube only, with a further 20% of the budget.
+  first valid solution exists, then improved within the budget.
+- **Hard limit**: nothing may cost more than `SET_HARD_NODE_LIMIT` (400 M nodes: 40 s at a 2x slower grader) for the
+  whole set, divided evenly per cube, overruns and fallback included. At 10 cubes that is 40 M each; at 1000 cubes 400 k
+  each (some cubes may then go unanswered rather than risk the 60 s wall). All counted in nodes, so deterministic.
+- **Fallback**: if the six-view search throws, finds nothing or its answer fails replay, the plain cube alone (no
+  rotation, inverse or mapping) is searched with a further 20% of the budget, within the hard limit.
 - **Validation**: every cube is checked for format, colour counts, centres, valid pieces, corner twist sum, edge flip
   sum and permutation parity. A bad cube is reported on stderr and costs no search nodes; its answer file is empty.
+- **Flags**: `--set-nodes N` (tests only) overrides the set budget; a missing or non-numeric N exits with code 2.
 - **Robustness**: each cube runs in its own try/catch, so a missing `cube.txt` or garbage never stops the others.
 - **Determinism**: searches stop on node counts, never the clock or the environment, so two runs write identical
   files. Every answer is replayed on the cube model before it is written.

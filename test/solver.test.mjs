@@ -8,7 +8,9 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Cube, MOVE_NAMES } from '../src/cubie.mjs';
 import { solveFacelets } from '../src/solver.mjs';
-import { nodeBudgetPerCube, SET_NODE_BUDGET, PER_CUBE_NODE_CAP, FULL_SCORE_LENGTH } from '../src/config.mjs';
+import {
+  nodeBudgetPerCube, hardNodeLimitPerCube, SET_NODE_BUDGET, SET_HARD_NODE_LIMIT, PER_CUBE_NODE_CAP, FULL_SCORE_LENGTH,
+} from '../src/config.mjs';
 import { makeRandom, scramble, randomState } from './helpers.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -86,4 +88,47 @@ test('main.ts survives missing and garbage instances and answers the rest', () =
   fs.rmSync(output, { recursive: true });
   assert.equal(run().status, 0);
   assert.equal(answer('i001'), first, 'two runs must write identical files');
+});
+
+test('a throwing rotated view falls back to the identity view and still answers', () => {
+  const random = makeRandom(41);
+  const cube = new Cube().apply(scramble(random, 17));
+  const broken = () => { throw new Error('rotation exploded'); };
+  const result = solveFacelets(cube.toFacelets(), 2_000_000, SET_HARD_NODE_LIMIT, broken);
+  assert.ok(result.moves && cube.clone().apply(result.moves).isSolved());
+  assert.ok(result.notes.some(n => /six-view search failed \(rotation exploded\)/.test(n)));
+  assert.ok(result.notes.some(n => /identity view/.test(n)));
+});
+
+test('a nonsense mapping is caught by the replay check and the identity view answers', () => {
+  const random = makeRandom(43);
+  const cube = new Cube().apply(scramble(random, 17));
+  const wrongViews = () => [{ cube: new Cube().apply(scramble(makeRandom(1), 5)), rotation: 0, inverse: false }];
+  const result = solveFacelets(cube.toFacelets(), 2_000_000, SET_HARD_NODE_LIMIT, wrongViews);
+  assert.ok(result.moves && cube.clone().apply(result.moves).isSolved());
+  assert.ok(result.notes.some(n => /failed replay/.test(n)));
+});
+
+test('the hard limit bounds the whole set deterministically, even at 1000 cubes', () => {
+  for (const count of [1, 10, 100, 1000, 5000]) {
+    assert.ok(hardNodeLimitPerCube(count) * count <= SET_HARD_NODE_LIMIT, `${count} cubes`);
+  }
+  const random = makeRandom(47);
+  const cube = new Cube().apply(scramble(random, 18));
+  const hard = 120_000;
+  const first = solveFacelets(cube.toFacelets(), 5, hard);
+  assert.ok(first.nodes <= hard + 1000, `spent ${first.nodes} against a hard limit of ${hard}`);
+  assert.deepEqual(solveFacelets(cube.toFacelets(), 5, hard), first);
+});
+
+test('--set-nodes rejects missing and non-numeric values', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rubik-flag-'));
+  fs.mkdirSync(path.join(dir, 'in'));
+  for (const extra of [['--set-nodes'], ['--set-nodes', 'abc'], ['--set-nodes', '0'], ['--set-nodes', '-5']]) {
+    const r = spawnSync(process.execPath, [path.join(root, 'main.ts'), ...extra], {
+      encoding: 'utf8', env: { ...process.env, MAKEFUN_INPUT_DIR: path.join(dir, 'in'), MAKEFUN_OUTPUT_DIR: path.join(dir, 'out') },
+    });
+    assert.equal(r.status, 2, extra.join(' '));
+    assert.match(r.stderr, /--set-nodes needs a positive number/);
+  }
 });
