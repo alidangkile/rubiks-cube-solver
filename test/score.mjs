@@ -15,11 +15,20 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rubik-score-'));
 
 function runSet(sourceDir, keys, label) {
   const out = path.join(tmp, `${label}-out`);
-  const r = spawnSync(process.execPath, [path.join(repo, 'main.ts')], {
-    env: { ...process.env, MAKEFUN_INPUT_DIR: sourceDir, MAKEFUN_OUTPUT_DIR: out },
-    encoding: 'utf8',
-  });
+  const env = { ...process.env, MAKEFUN_INPUT_DIR: sourceDir, MAKEFUN_OUTPUT_DIR: out };
+  const r = spawnSync(process.execPath, [path.join(repo, 'main.ts')], { env, encoding: 'utf8' });
   if (r.status !== 0) throw new Error(`solver exited ${r.status}: ${r.stderr}`);
+  const again = path.join(tmp, `${label}-again`);
+  const r2 = spawnSync(process.execPath, [path.join(repo, 'main.ts')], {
+    env: { ...env, MAKEFUN_OUTPUT_DIR: again }, encoding: 'utf8',
+  });
+  if (r2.status !== 0) throw new Error(`second solver run exited ${r2.status}: ${r2.stderr}`);
+  for (const key of keys) {
+    const a = fs.readFileSync(path.join(out, key.id, 'solution.txt'));
+    const b = fs.readFileSync(path.join(again, key.id, 'solution.txt'));
+    if (!a.equals(b)) throw new Error(`${label} ${key.id}: output differs across runs`);
+  }
+  console.log(`${label}: outputs are byte-identical across two runs`);
   let total = 0;
   for (const key of keys) {
     const cubeFile = path.join(sourceDir, key.id, 'cube.txt');
