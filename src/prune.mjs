@@ -22,13 +22,11 @@ function buildPair(aCount, bCount, moveCount, aMoves, bMoves, selectedMoves) {
   return dist;
 }
 
-const start = performance.now();
 export const twistSlicePrune = buildPair(TWIST_COUNT, SLICE_COUNT, 18, twistMove, sliceMove);
 export const flipSlicePrune = buildPair(FLIP_COUNT, SLICE_COUNT, 18, flipMove, sliceMove);
 export const twistFlipPrune = buildPair(TWIST_COUNT, FLIP_COUNT, 18, twistMove, flipMove);
 export const cpermSlicePrune = buildPair(PERM_COUNT, SLICE_PERM_COUNT, 10, cpermP2Move, slicePermMove);
 export const ud8SlicePrune = buildPair(PERM_COUNT, SLICE_PERM_COUNT, 10, ud8Move, slicePermMove);
-export const initMilliseconds = performance.now() - start;
 
 export function phase1Heuristic(twist, flip, slice) {
   let a = twistSlicePrune[twist * SLICE_COUNT + slice];

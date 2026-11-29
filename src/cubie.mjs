@@ -104,7 +104,7 @@ for (const basic of BASIC) {
 }
 export const MOVE_NAMES = MOVES.map((_, m) => FACES[m / 3 | 0] + ['', '2', "'"][m % 3]);
 export const FACE_OF = Uint8Array.from({ length: 18 }, (_, m) => (m / 3) | 0);
-export const INVERSE_MOVE = Uint8Array.from({ length: 18 }, (_, m) => (m / 3) * 3 + (2 - m % 3));
+export const INVERSE_MOVE = Uint8Array.from({ length: 18 }, (_, m) => ((m / 3) | 0) * 3 + (2 - m % 3));
 export const G1_MOVES = Uint8Array.from([0, 1, 2, 9, 10, 11, 4, 7, 13, 16]);
 
 export function inverseCube(cube) {

@@ -1,146 +1,171 @@
-import { FACE_OF, INVERSE_MOVE, G1_MOVES, inverseCube } from './cubie.mjs';
+// Kociemba two-phase search over six views of the cube, written for short solutions rather than fast ones.
+// Phase 1 (twist, flip, slice) reaches the subgroup <U, D, R2, L2, F2, B2>; phase 2 finishes inside it.
+// The search deepens phase 1 one move at a time across all views, always demanding a total length strictly below the
+// best found so far, so it keeps improving until its node budget (a pure count, never the clock) is spent.
+import { FACE_OF, G1_MOVES, MOVES } from './cubie.mjs';
 import {
-  twistOf, flipOf, sliceOf, cpermOf, ud8Of, slicePermOf,
-  twistMove, flipMove, sliceMove, cpermP2Move, ud8Move, slicePermMove,
+  twistOf, flipOf, sliceOf, cpermOf,
+  twistMove, flipMove, sliceMove, cpermMove, cpermP2Move, ud8Move, slicePermMove,
 } from './coord.mjs';
-import { phase1Heuristic, phase2Heuristic } from './prune.mjs';
+import { twistSlicePrune, flipSlicePrune, twistFlipPrune, cpermSlicePrune, ud8SlicePrune } from './prune.mjs';
+import { mapBack } from './views.mjs';
 
-const PATH1 = new Int8Array(40), PATH2 = new Int8Array(40), BEST = new Int8Array(40);
-const ORDER_M = new Int8Array(40 * 10), ORDER_C = new Int32Array(40 * 10);
-const ORDER_E = new Int32Array(40 * 10), ORDER_S = new Int32Array(40 * 10), ORDER_H = new Int8Array(40 * 10);
-const P1_ORDER_M = new Int8Array(40 * 18), P1_ORDER_T = new Int16Array(40 * 18);
-const P1_ORDER_F = new Int16Array(40 * 18), P1_ORDER_S = new Int16Array(40 * 18);
-const P1_ORDER_H = new Int8Array(40 * 18);
+const MAX_PHASE2 = 13; // deepest phase 2 worth trying; longer endings come from a deeper phase 1 instead
+const INITIAL_LIMIT = 31;
 
-function allowed(face, previous) {
-  if (previous < 0) return true;
-  const old = FACE_OF[previous];
-  if (face === old) return false;
-  return face > old || Math.abs(face - old) !== 3;
+const path1 = new Int8Array(40);
+const path2 = new Int8Array(40);
+const found = new Int8Array(40);
+
+// Search state shared by the recursive functions (module-level, so the hot loops allocate nothing).
+let nodes = 0;
+let budget = 0;
+let limit = INITIAL_LIMIT; // a new solution must be shorter than this
+let foundLength = -1;
+let foundView = null;
+let currentView = null;
+let currentEdges = null;
+let currentCornerPerm = 0;
+let phase1Depth = 0;
+
+// Moves may not repeat a face, and an opposite pair is only ever tried in one order.
+function allowed(face, previousFace) {
+  if (previousFace < 0) return true;
+  if (face === previousFace) return false;
+  return face > previousFace || previousFace - face !== 3;
 }
 
-export function solve(cube, nodeBudget) {
-  let nodes = 0, phase1Hits = 0, phase2Starts = 0, invalidHits = 0;
-  let bestLength = 30, bestLengthFound = -1, stopped = false;
-  const views = [cube.clone(), inverseCube(cube)];
-  const lowerBound = phase1Heuristic(twistOf(cube), flipOf(cube), sliceOf(cube));
-  const candidate = new Int8Array(40);
+function phase1Bound(t, f, s) {
+  let h = twistSlicePrune[t * 495 + s];
+  const b = flipSlicePrune[f * 495 + s]; if (b > h) h = b;
+  const c = twistFlipPrune[t * 2048 + f]; if (c > h) h = c;
+  return h;
+}
 
-  function phase2(state, d1, lastMove, inverseView) {
-    phase2Starts++;
-    const c0 = cpermOf(state), e0 = ud8Of(state), s0 = slicePermOf(state);
-    const h = phase2Heuristic(c0, e0, s0);
-    const p2Ceiling = 20;
-    const maxP2 = Math.min(bestLength - d1, p2Ceiling);
-    if (h > maxP2) return;
-    function visit(c, e, s, depth, previous, remaining) {
-      if (nodes >= nodeBudget) { stopped = true; return false; }
-      nodes++;
-      if (phase2Heuristic(c, e, s) > remaining) return false;
-      if (remaining === 0) {
-        if (c || e || s) return false;
-        for (let i = 0; i < d1; i++) candidate[i] = PATH1[i];
-        for (let i = 0; i < depth; i++) candidate[d1 + i] = PATH2[i];
-        const length = d1 + depth;
-        if (length < bestLength) {
-          bestLength = length; bestLengthFound = length;
-          if (inverseView) {
-            for (let i = 0; i < length; i++) BEST[i] = INVERSE_MOVE[candidate[length - 1 - i]];
-          } else {
-            BEST.set(candidate.subarray(0, length));
-          }
-        }
-        return true;
-      }
-      const cb = c * 10, eb = e * 10, sb = s * 10, base = depth * 10;
-      let count = 0;
-      for (let j = 0; j < 10; j++) {
-        const move = G1_MOVES[j], face = FACE_OF[move];
-        if (!allowed(face, previous)) continue;
-        const nc = cpermP2Move[cb + j], ne = ud8Move[eb + j], ns = slicePermMove[sb + j];
-        const nh = phase2Heuristic(nc, ne, ns);
-        let at = count++;
-        while (at > 0 && ORDER_H[base + at - 1] > nh) {
-          ORDER_H[base + at] = ORDER_H[base + at - 1];
-          ORDER_M[base + at] = ORDER_M[base + at - 1];
-          ORDER_C[base + at] = ORDER_C[base + at - 1];
-          ORDER_E[base + at] = ORDER_E[base + at - 1];
-          ORDER_S[base + at] = ORDER_S[base + at - 1];
-          at--;
-        }
-        ORDER_H[base + at] = nh; ORDER_M[base + at] = move;
-        ORDER_C[base + at] = nc; ORDER_E[base + at] = ne; ORDER_S[base + at] = ns;
-      }
-      for (let j = 0; j < count; j++) {
-        const move = ORDER_M[base + j];
-        if (!allowed(FACE_OF[move], previous)) continue;
-        PATH2[depth] = move;
-        if (visit(ORDER_C[base + j], ORDER_E[base + j], ORDER_S[base + j], depth + 1, move, remaining - 1)) return true;
-        if (stopped) return false;
-      }
-      return false;
-    }
-    for (let bound = h; bound <= maxP2; bound++) {
-      if (visit(c0, e0, s0, 0, -1, bound)) return;
-      if (stopped) return;
-    }
+function phase2Visit(c, e, s, depth, previousFace, remaining) {
+  nodes++;
+  let h = cpermSlicePrune[c * 24 + s];
+  const b = ud8SlicePrune[e * 24 + s]; if (b > h) h = b;
+  if (h > remaining) return false;
+  if (remaining === 0) return true;
+  const cb = c * 10, eb = e * 10, sb = s * 10;
+  for (let j = 0; j < 10; j++) {
+    const move = G1_MOVES[j], face = FACE_OF[move];
+    if (!allowed(face, previousFace)) continue;
+    path2[depth] = move;
+    if (phase2Visit(cpermP2Move[cb + j], ud8Move[eb + j], slicePermMove[sb + j], depth + 1, face, remaining - 1)) return true;
+    if (nodes >= budget) return false;
   }
+  return false;
+}
 
-  function searchView(viewCube, inverseView, targetDepth) {
-    const t0 = twistOf(viewCube), f0 = flipOf(viewCube), s0 = sliceOf(viewCube);
-    function visit(t, f, s, remaining, previous) {
-      if (nodes >= nodeBudget) { stopped = true; return; }
-      nodes++;
-      if (phase1Heuristic(t, f, s) > remaining) return;
-      if (remaining === 0) {
-        if (t || f || s) return;
-        phase1Hits++;
-        // Retain all subgroup endpoints while establishing the first verified solution.
-        const state = viewCube.clone();
-        for (let i = 0; i < targetDepth; i++) state.turn(PATH1[i]);
-        if (twistOf(state) || flipOf(state) || sliceOf(state)) { invalidHits++; return; }
-        phase2(state, targetDepth, previous, inverseView);
-        return;
-      }
-      const tb = t * 18, fb = f * 18, sb = s * 18, base = (targetDepth - remaining) * 18;
-      let count = 0;
-      for (let move = 0; move < 18; move++) {
-        if (!allowed(FACE_OF[move], previous)) continue;
-        const nt = twistMove[tb + move], nf = flipMove[fb + move], ns = sliceMove[sb + move];
-        const nh = phase1Heuristic(nt, nf, ns);
-        let at = count++;
-        while (at > 0 && P1_ORDER_H[base + at - 1] > nh) {
-          P1_ORDER_H[base + at] = P1_ORDER_H[base + at - 1];
-          P1_ORDER_M[base + at] = P1_ORDER_M[base + at - 1];
-          P1_ORDER_T[base + at] = P1_ORDER_T[base + at - 1];
-          P1_ORDER_F[base + at] = P1_ORDER_F[base + at - 1];
-          P1_ORDER_S[base + at] = P1_ORDER_S[base + at - 1];
-          at--;
-        }
-        P1_ORDER_H[base + at] = nh; P1_ORDER_M[base + at] = move;
-        P1_ORDER_T[base + at] = nt; P1_ORDER_F[base + at] = nf; P1_ORDER_S[base + at] = ns;
-      }
-      for (let i = 0; i < count; i++) {
-        const move = P1_ORDER_M[base + i];
-        PATH1[targetDepth - remaining] = move;
-        visit(P1_ORDER_T[base + i], P1_ORDER_F[base + i], P1_ORDER_S[base + i], remaining - 1, move);
-        if (stopped) return;
-      }
-    }
-    visit(t0, f0, s0, targetDepth, -1);
-  }
+// Edge permutation of each of the 18 moves as a flat table, so a phase-1 path can be applied without allocating.
+const EDGE_MOVE = new Uint8Array(18 * 12);
+for (let m = 0; m < 18; m++) for (let i = 0; i < 12; i++) EDGE_MOVE[m * 12 + i] = MOVES[m].ep[i];
+const edges = new Uint8Array(12);
+const scratch = new Uint8Array(12);
 
-  for (let depth = 0; depth <= bestLength && !stopped; depth++) {
-    for (let v = 0; v < views.length && !stopped; v++) searchView(views[v], v === 1, depth);
-    if (bestLength <= 14 || bestLength === lowerBound) break;
+// Called with the phase-1 path in path1[0..d1): finish it inside the subgroup if a short enough ending exists.
+function finish(d1, lastFace) {
+  // Corner permutation follows the 18-move table; the edge permutation is applied move by move on a small array.
+  let c = currentCornerPerm;
+  edges.set(currentEdges);
+  for (let k = 0; k < d1; k++) {
+    const m = path1[k];
+    c = cpermMove[c * 18 + m];
+    for (let i = 0; i < 12; i++) scratch[i] = edges[EDGE_MOVE[m * 12 + i]];
+    edges.set(scratch);
   }
-  const answer = Array.from(BEST.subarray(0, bestLengthFound < 0 ? 0 : bestLengthFound));
-  const check = cube.clone().apply(answer);
-  if (bestLengthFound < 0 || !check.isSolved()) {
-    throw new Error(
-      `no verified solution found after ${nodes} nodes, ${phase1Hits} phase-one hits, ` +
-      `${invalidHits} invalid hits, ${phase2Starts} phase-two starts`,
-    );
+  // In the subgroup the first eight positions hold the eight UD edges and the last four the slice edges.
+  let e = 0;
+  for (let i = 0; i < 8; i++) {
+    let smaller = 0;
+    for (let j = i + 1; j < 8; j++) if (edges[j] < edges[i]) smaller++;
+    e = e * (8 - i) + smaller;
   }
-  return { moves: answer, nodes, bestLength, stopped, lowerBound };
+  let s = 0;
+  for (let i = 0; i < 4; i++) {
+    let smaller = 0;
+    for (let j = i + 1; j < 4; j++) if (edges[8 + j] < edges[8 + i]) smaller++;
+    s = s * (4 - i) + smaller;
+  }
+  let h = cpermSlicePrune[c * 24 + s];
+  const b = ud8SlicePrune[e * 24 + s]; if (b > h) h = b;
+  let most = limit - 1 - d1;
+  if (most > MAX_PHASE2) most = MAX_PHASE2;
+  for (let bound = h; bound <= most; bound++) {
+    if (phase2Start(c, e, s, bound, lastFace)) {
+      const length = d1 + bound;
+      for (let i = 0; i < d1; i++) found[i] = path1[i];
+      for (let i = 0; i < bound; i++) found[d1 + i] = path2[i];
+      foundLength = length;
+      foundView = currentView;
+      limit = length;
+      return;
+    }
+    if (nodes >= budget) return;
+  }
+}
+
+function phase2Start(c, e, s, bound, lastFace) {
+  nodes++;
+  let h = cpermSlicePrune[c * 24 + s];
+  const b = ud8SlicePrune[e * 24 + s]; if (b > h) h = b;
+  if (h > bound) return false;
+  if (bound === 0) return true;
+  const cb = c * 10, eb = e * 10, sb = s * 10;
+  for (let j = 0; j < 10; j++) {
+    const move = G1_MOVES[j], face = FACE_OF[move];
+    if (!allowed(face, lastFace)) continue;
+    path2[0] = move;
+    if (phase2Visit(cpermP2Move[cb + j], ud8Move[eb + j], slicePermMove[sb + j], 1, face, bound - 1)) return true;
+    if (nodes >= budget) return false;
+  }
+  return false;
+}
+
+function phase1Visit(t, f, s, depth, previousFace) {
+  nodes++;
+  const remaining = phase1Depth - depth;
+  if (phase1Bound(t, f, s) > remaining) return;
+  if (remaining === 0) {
+    // A path whose last move stays inside the subgroup was already covered by a shorter phase 1.
+    if (depth > 0 && G1_MOVES.includes(path1[depth - 1])) return;
+    finish(depth, previousFace);
+    return;
+  }
+  const tb = t * 18, fb = f * 18, sb = s * 18;
+  for (let move = 0; move < 18; move++) {
+    const face = FACE_OF[move];
+    if (!allowed(face, previousFace)) continue;
+    path1[depth] = move;
+    phase1Visit(twistMove[tb + move], flipMove[fb + move], sliceMove[sb + move], depth + 1, face);
+    if (nodes >= budget) return;
+    if (phase1Depth > limit - 1) return;
+  }
+}
+
+/**
+ * Solve one cube given its six views (see views.mjs). Returns the move indices of the shortest solution found,
+ * the node count spent, and whether the answer is proven optimal.
+ */
+export function solve(views, nodeBudget, startLimit = INITIAL_LIMIT) {
+  nodes = 0; budget = nodeBudget; limit = startLimit; foundLength = -1; foundView = null;
+  let lowerBound = 0;
+  for (const v of views) {
+    const h = phase1Bound(twistOf(v.cube), flipOf(v.cube), sliceOf(v.cube));
+    if (h > lowerBound) lowerBound = h;
+  }
+  let optimal = false;
+  for (phase1Depth = 0; phase1Depth < limit && nodes < budget; phase1Depth++) {
+    for (const view of views) {
+      currentView = view; currentEdges = view.cube.ep; currentCornerPerm = cpermOf(view.cube);
+      phase1Visit(twistOf(view.cube), flipOf(view.cube), sliceOf(view.cube), 0, -1);
+      if (nodes >= budget) break;
+    }
+    if (foundLength >= 0 && foundLength <= lowerBound) { optimal = true; break; }
+    if (foundLength >= 0 && foundLength <= 14) break; // every possible par is met
+  }
+  if (foundLength < 0) return { moves: null, nodes, optimal: false, lowerBound };
+  return { moves: mapBack(found, foundLength, foundView), nodes, optimal, lowerBound };
 }
