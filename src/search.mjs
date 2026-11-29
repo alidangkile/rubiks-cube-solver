@@ -7,10 +7,11 @@ import {
   twistOf, flipOf, sliceOf, cpermOf,
   twistMove, flipMove, sliceMove, cpermMove, cpermP2Move, ud8Move, slicePermMove,
 } from './coord.mjs';
-import { twistSlicePrune, flipSlicePrune, twistFlipPrune, cpermSlicePrune, ud8SlicePrune } from './prune.mjs';
+import { phase1Heuristic, phase2Heuristic } from './prune.mjs';
 import { mapBack } from './views.mjs';
 
-const MAX_PHASE2 = 13; // deepest phase 2 worth trying; longer endings come from a deeper phase 1 instead
+const MAX_PHASE2 = 13; // deepest phase 2 worth trying once a solution exists; longer endings come from a deeper phase 1
+const MAX_PHASE2_FIRST = 18; // before any solution exists any ending will do (phase 2 never needs more than 18)
 const INITIAL_LIMIT = 31;
 
 const path1 = new Int8Array(40);
@@ -19,7 +20,8 @@ const found = new Int8Array(40);
 
 // Search state shared by the recursive functions (module-level, so the hot loops allocate nothing).
 let nodes = 0;
-let budget = 0;
+let budget = 0; // nodes after which the search stops (raised before the first solution, see solve)
+let improveBudget = 0; // nodes after which the search stops once some solution exists
 let limit = INITIAL_LIMIT; // a new solution must be shorter than this
 let foundLength = -1;
 let foundView = null;
@@ -35,17 +37,9 @@ function allowed(face, previousFace) {
   return face > previousFace || previousFace - face !== 3;
 }
 
-function phase1Bound(t, f, s) {
-  let h = twistSlicePrune[t * 495 + s];
-  const b = flipSlicePrune[f * 495 + s]; if (b > h) h = b;
-  const c = twistFlipPrune[t * 2048 + f]; if (c > h) h = c;
-  return h;
-}
-
 function phase2Visit(c, e, s, depth, previousFace, remaining) {
   nodes++;
-  let h = cpermSlicePrune[c * 24 + s];
-  const b = ud8SlicePrune[e * 24 + s]; if (b > h) h = b;
+  const h = phase2Heuristic(c, e, s);
   if (h > remaining) return false;
   if (remaining === 0) return true;
   const cb = c * 10, eb = e * 10, sb = s * 10;
@@ -89,10 +83,10 @@ function finish(d1, lastFace) {
     for (let j = i + 1; j < 4; j++) if (edges[8 + j] < edges[8 + i]) smaller++;
     s = s * (4 - i) + smaller;
   }
-  let h = cpermSlicePrune[c * 24 + s];
-  const b = ud8SlicePrune[e * 24 + s]; if (b > h) h = b;
+  const h = phase2Heuristic(c, e, s);
   let most = limit - 1 - d1;
-  if (most > MAX_PHASE2) most = MAX_PHASE2;
+  const deepest = foundLength < 0 ? MAX_PHASE2_FIRST : MAX_PHASE2;
+  if (most > deepest) most = deepest;
   for (let bound = h; bound <= most; bound++) {
     if (phase2Start(c, e, s, bound, lastFace)) {
       const length = d1 + bound;
@@ -101,6 +95,7 @@ function finish(d1, lastFace) {
       foundLength = length;
       foundView = currentView;
       limit = length;
+      budget = improveBudget;
       return;
     }
     if (nodes >= budget) return;
@@ -109,8 +104,7 @@ function finish(d1, lastFace) {
 
 function phase2Start(c, e, s, bound, lastFace) {
   nodes++;
-  let h = cpermSlicePrune[c * 24 + s];
-  const b = ud8SlicePrune[e * 24 + s]; if (b > h) h = b;
+  const h = phase2Heuristic(c, e, s);
   if (h > bound) return false;
   if (bound === 0) return true;
   const cb = c * 10, eb = e * 10, sb = s * 10;
@@ -127,7 +121,7 @@ function phase2Start(c, e, s, bound, lastFace) {
 function phase1Visit(t, f, s, depth, previousFace) {
   nodes++;
   const remaining = phase1Depth - depth;
-  if (phase1Bound(t, f, s) > remaining) return;
+  if (phase1Heuristic(t, f, s) > remaining) return;
   if (remaining === 0) {
     // A path whose last move stays inside the subgroup was already covered by a shorter phase 1.
     if (depth > 0 && G1_MOVES.includes(path1[depth - 1])) return;
@@ -146,14 +140,16 @@ function phase1Visit(t, f, s, depth, previousFace) {
 }
 
 /**
- * Solve one cube given its six views (see views.mjs). Returns the move indices of the shortest solution found,
- * the node count spent, and whether the answer is proven optimal.
+ * Solve one cube given its views (see views.mjs). Returns the move indices of the shortest solution found (null if none
+ * within the node budget), the node count spent, and whether the answer is proven optimal. Stops early once a solution
+ * is at most goodEnough moves long. A cube with no solution yet is searched up to firstSolutionBudget nodes (if larger),
+ * so a starved budget still yields an answer; once one exists, nodeBudget applies again.
  */
-export function solve(views, nodeBudget, startLimit = INITIAL_LIMIT) {
-  nodes = 0; budget = nodeBudget; limit = startLimit; foundLength = -1; foundView = null;
+export function solve(views, nodeBudget, { startLimit = INITIAL_LIMIT, goodEnough = 0, firstSolutionBudget = 0 } = {}) {
+  nodes = 0; improveBudget = nodeBudget; budget = Math.max(nodeBudget, firstSolutionBudget); limit = startLimit; foundLength = -1; foundView = null;
   let lowerBound = 0;
   for (const v of views) {
-    const h = phase1Bound(twistOf(v.cube), flipOf(v.cube), sliceOf(v.cube));
+    const h = phase1Heuristic(twistOf(v.cube), flipOf(v.cube), sliceOf(v.cube));
     if (h > lowerBound) lowerBound = h;
   }
   let optimal = false;
@@ -164,7 +160,7 @@ export function solve(views, nodeBudget, startLimit = INITIAL_LIMIT) {
       if (nodes >= budget) break;
     }
     if (foundLength >= 0 && foundLength <= lowerBound) { optimal = true; break; }
-    if (foundLength >= 0 && foundLength <= 14) break; // every possible par is met
+    if (foundLength >= 0 && foundLength <= goodEnough) break; // no further gain in score, so stop early
   }
   if (foundLength < 0) return { moves: null, nodes, optimal: false, lowerBound };
   return { moves: mapBack(found, foundLength, foundView), nodes, optimal, lowerBound };
