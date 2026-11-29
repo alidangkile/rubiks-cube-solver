@@ -3,18 +3,16 @@ import {
   twistMove, flipMove, sliceMove, cpermP2Move, ud8Move, slicePermMove,
 } from './coord.mjs';
 
-function buildPair(aCount, bCount, moveCount, aMoves, bMoves, selectedMoves) {
+// Breadth-first distance table over the product of two coordinates; index 0 is the solved state.
+function buildPair(aCount, bCount, moveCount, aMoves, bMoves) {
   const total = aCount * bCount;
   const dist = new Uint8Array(total); dist.fill(0xff); dist[0] = 0;
   const queue = new Uint32Array(total); let head = 0, tail = 1; queue[0] = 0;
-  const moves = selectedMoves || Array.from({ length: moveCount }, (_, i) => i);
   while (head < tail) {
     const index = queue[head++], depth = dist[index] + 1;
     const a = (index / bCount) | 0, b = index - a * bCount;
-    const strideA = selectedMoves && aMoves === cpermMove ? 18 : moveCount;
-    const abase = a * strideA, bbase = b * moveCount;
-    for (let j = 0; j < moves.length; j++) {
-      const m = moves[j];
+    const abase = a * moveCount, bbase = b * moveCount;
+    for (let m = 0; m < moveCount; m++) {
       const next = aMoves[abase + m] * bCount + bMoves[bbase + m];
       if (dist[next] === 0xff) { dist[next] = depth; queue[tail++] = next; }
     }

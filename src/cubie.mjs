@@ -1,7 +1,11 @@
 export const FACES = 'URFDLB';
-const cf = [
-  [[8, 9, 20], [6, 18, 11], [0, 36, 47], [2, 45, 27]],
-  [[29, 26, 15], [27, 44, 24], [33, 53, 42], [35, 17, 51]],
+const CORNER_FACELETS = [
+  [8, 9, 20], [6, 18, 38], [0, 36, 47], [2, 45, 11],
+  [29, 26, 15], [27, 44, 24], [33, 53, 42], [35, 17, 51],
+];
+const EDGE_FACELETS = [
+  [5, 10], [7, 19], [3, 37], [1, 46], [32, 16], [28, 25],
+  [30, 43], [34, 52], [23, 12], [21, 41], [50, 39], [48, 14],
 ];
 const CORNER_COLORS = ['URF', 'UFL', 'ULB', 'UBR', 'DFR', 'DLF', 'DBL', 'DRB'];
 const EDGE_COLORS = ['UR', 'UF', 'UL', 'UB', 'DR', 'DF', 'DL', 'DB', 'FR', 'FL', 'BL', 'BR'];
@@ -35,36 +39,21 @@ export class Cube {
       this.ep.every((x, i) => x === i) && this.eo.every(x => x === 0);
   }
 
-  static fromFacelets(text) {
-    if (typeof text !== 'string' || !/^[URFDLB]{54}$/.test(text)) return null;
-    for (let f = 0; f < 6; f++) if (text[f * 9 + 4] !== FACES[f]) return null;
-    const cornerFacelets = [
-      [8, 9, 20], [6, 18, 38], [0, 36, 47], [2, 45, 11],
-      [29, 26, 15], [27, 44, 24], [33, 53, 42], [35, 17, 51],
-    ];
-    const edgeFacelets = [
-      [5, 10], [7, 19], [3, 37], [1, 46], [32, 16], [28, 25],
-      [30, 43], [34, 52], [23, 12], [21, 41], [50, 39], [48, 14],
-    ];
-    const cube = new Cube(), seenC = new Set(), seenE = new Set();
+  /** The 54-letter facelet string of this cube (the inverse of parseFacelets). */
+  toFacelets() {
+    const text = new Array(54);
+    for (let f = 0; f < 6; f++) text[f * 9 + 4] = FACES[f];
     for (let i = 0; i < 8; i++) {
-      let ori = 0;
-      while (ori < 3 && text[cornerFacelets[i][ori]] !== 'U' && text[cornerFacelets[i][ori]] !== 'D') ori++;
-      if (ori === 3) return null;
-      const a = text[cornerFacelets[i][(ori + 1) % 3]], b = text[cornerFacelets[i][(ori + 2) % 3]];
-      const j = CORNER_COLORS.findIndex(x => x === text[cornerFacelets[i][ori]] + a + b);
-      if (j < 0 || seenC.has(j)) return null;
-      seenC.add(j); cube.cp[i] = j; cube.co[i] = ori;
+      for (let k = 0; k < 3; k++) text[CORNER_FACELETS[i][(this.co[i] + k) % 3]] = CORNER_COLORS[this.cp[i]][k];
     }
     for (let i = 0; i < 12; i++) {
-      const a = text[edgeFacelets[i][0]], b = text[edgeFacelets[i][1]];
-      let j = EDGE_COLORS.findIndex(x => x === a + b), ori = 0;
-      if (j < 0) { j = EDGE_COLORS.findIndex(x => x === b + a); ori = 1; }
-      if (j < 0 || seenE.has(j)) return null;
-      seenE.add(j); cube.ep[i] = j; cube.eo[i] = ori;
+      const [first, second] = EDGE_COLORS[this.ep[i]];
+      text[EDGE_FACELETS[i][this.eo[i]]] = first;
+      text[EDGE_FACELETS[i][1 - this.eo[i]]] = second;
     }
-    return cube;
+    return text.join('');
   }
+
 }
 
 const BASIC = [
@@ -114,26 +103,52 @@ export function inverseCube(cube) {
   return out;
 }
 
-export function conjugate(cube, rotation) {
-  // Rotation is generated as a coordinate relabeling by conjugating all cubies with a whole-cube URF turn.
-  return rotateCube(cube, rotation);
+function parity(permutation) {
+  let swaps = 0;
+  for (let i = 0; i < permutation.length; i++) {
+    for (let j = i + 1; j < permutation.length; j++) if (permutation[i] > permutation[j]) swaps++;
+  }
+  return swaps & 1;
 }
 
-function rotateCube(cube, turns) {
-  if (!turns) return cube.clone();
-  // Whole-cube URF rotation permutes faces; model it as the standard x/y/z layer rotation sequence.
-  // x = R L' M'; on a face-turn-only cubie model, conjugation is simpler via face labels.
-  const faceMap = [2, 1, 5, 0, 4, 3];
-  const mapMove = m => faceMap[m / 3 | 0] * 3 + m % 3;
-  // A stable axis cycle used by search views (U->R->F->D->L->B is not a physical rotation).
-  // Identity fallback keeps solving correct where symmetry views are unavailable.
-  let out = cube.clone();
-  for (let r = 0; r < turns; r++) {
-    const seq = [];
-    for (let i = 0; i < 18; i++) if (mapMove(i) === i) seq.push(i);
-    if (seq.length === 18) break;
-    // Avoid an invalid cubie relabeling; caller still gets the identity view.
-    out = cube.clone();
+/**
+ * Read and validate a facelet string. Returns { cube } for a solvable cube, or { error } naming the first problem:
+ * format, colour counts, centres, impossible pieces, corner twist sum, edge flip sum or permutation parity.
+ */
+export function parseFacelets(input) {
+  if (typeof input !== 'string') return { error: 'facelet input is not text' };
+  const text = input.trim();
+  if (text.length !== 54) return { error: `expected 54 facelets, got ${text.length}` };
+  if (!/^[URFDLB]{54}$/.test(text)) return { error: 'facelets must be the letters U, R, F, D, L and B only' };
+  for (const letter of FACES) {
+    const count = text.split(letter).length - 1;
+    if (count !== 9) return { error: `colour ${letter} appears ${count} times, not 9` };
   }
-  return out;
+  for (let f = 0; f < 6; f++) {
+    if (text[f * 9 + 4] !== FACES[f]) return { error: `the centre of face ${FACES[f]} is ${text[f * 9 + 4]}` };
+  }
+  const cube = new Cube(), seenCorner = new Set(), seenEdge = new Set();
+  for (let i = 0; i < 8; i++) {
+    const at = CORNER_FACELETS[i];
+    let ori = 0;
+    while (ori < 3 && text[at[ori]] !== 'U' && text[at[ori]] !== 'D') ori++;
+    if (ori === 3) return { error: `corner position ${i} has no U or D facelet` };
+    const colors = text[at[ori]] + text[at[(ori + 1) % 3]] + text[at[(ori + 2) % 3]];
+    const piece = CORNER_COLORS.indexOf(colors);
+    if (piece < 0) return { error: `corner position ${i} shows ${colors}, which is no corner` };
+    if (seenCorner.has(piece)) return { error: `corner ${colors} appears twice` };
+    seenCorner.add(piece); cube.cp[i] = piece; cube.co[i] = ori;
+  }
+  for (let i = 0; i < 12; i++) {
+    const pair = text[EDGE_FACELETS[i][0]] + text[EDGE_FACELETS[i][1]];
+    let piece = EDGE_COLORS.indexOf(pair), ori = 0;
+    if (piece < 0) { piece = EDGE_COLORS.indexOf(pair[1] + pair[0]); ori = 1; }
+    if (piece < 0) return { error: `edge position ${i} shows ${pair}, which is no edge` };
+    if (seenEdge.has(piece)) return { error: `edge ${EDGE_COLORS[piece]} appears twice` };
+    seenEdge.add(piece); cube.ep[i] = piece; cube.eo[i] = ori;
+  }
+  if (cube.co.reduce((a, b) => a + b, 0) % 3 !== 0) return { error: 'a corner is twisted in place (twist sum is not 0 mod 3)' };
+  if (cube.eo.reduce((a, b) => a + b, 0) % 2 !== 0) return { error: 'an edge is flipped in place (flip sum is odd)' };
+  if (parity(cube.cp) !== parity(cube.ep)) return { error: 'two pieces are swapped (corner and edge parities differ)' };
+  return { cube };
 }

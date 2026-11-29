@@ -1,6 +1,6 @@
 // Whole-cube rotation views: the cube rotated by the 120-degree URF body-diagonal turn 0, 1 or 2 times.
 // Each rotation makes a different axis the UD axis, so the two-phase search sees three genuinely different problems.
-import { Cube, INVERSE_MOVE } from './cubie.mjs';
+import { parseFacelets, inverseCube, INVERSE_MOVE } from './cubie.mjs';
 
 // Facelet geometry in Kociemba order U, R, F, D, L, B (9 facelets each, row by row as drawn in the net).
 // Each facelet is a cubie position (x right, y up, z towards the viewer) plus its outward normal.
@@ -39,24 +39,22 @@ export function rotateFacelets(text) {
   return out.join('');
 }
 
-/** The six views of a facelet string: rotations 0..2, each as the cube and as its inverse. */
-export function buildViews(text) {
+/**
+ * The views of a (valid) facelet string: rotations 0..2, each as the cube and as its inverse.
+ * With identityOnly, just the cube itself (the plain, un-rotated, un-inverted problem).
+ */
+export function buildViews(text, identityOnly = false) {
   const views = [];
   let current = text;
   for (let r = 0; r < 3; r++) {
-    const cube = Cube.fromFacelets(current);
+    const { cube, error } = parseFacelets(current);
+    if (!cube) throw new Error(`rotated cube is invalid: ${error}`);
     views.push({ cube, rotation: r, inverse: false });
-    views.push({ cube: inverseCubeOf(cube), rotation: r, inverse: true });
+    views.push({ cube: inverseCube(cube), rotation: r, inverse: true });
+    if (identityOnly) return views.slice(0, 1);
     current = rotateFacelets(current);
   }
   return views;
-}
-
-function inverseCubeOf(cube) {
-  const out = new Cube();
-  for (let i = 0; i < 8; i++) { out.cp[cube.cp[i]] = i; out.co[cube.cp[i]] = (3 - cube.co[i]) % 3; }
-  for (let i = 0; i < 12; i++) { out.ep[cube.ep[i]] = i; out.eo[cube.ep[i]] = cube.eo[i]; }
-  return out;
 }
 
 /** Turn a move sequence found in a view (move indices) into the equivalent sequence on the original cube. */

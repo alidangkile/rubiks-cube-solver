@@ -64,8 +64,6 @@ function decodeSlice(n, cube) {
   const mask = combinations[n]; let edge = 8;
   for (let i = 0; i < 12; i++) cube.ep[i] = mask & (1 << i) ? edge++ : i < 8 ? i : i - 4;
 }
-function twistValue(c) { return twistOf(c); }
-function flipValue(c) { return flipOf(c); }
 
 function makeTable(count, moves, decode, encode) {
   const table = new Uint16Array(count * moves.length), cube = new Cube();
@@ -79,15 +77,14 @@ function makeTable(count, moves, decode, encode) {
   return table;
 }
 
-export const ALL_MOVES = Uint8Array.from({ length: 18 }, (_, i) => i);
-export const PHASE2_MOVES = G1_MOVES;
-export const twistMove = makeTable(TWIST_COUNT, ALL_MOVES, decodeTwist, twistValue);
-export const flipMove = makeTable(FLIP_COUNT, ALL_MOVES, decodeFlip, flipValue);
+const ALL_MOVES = Uint8Array.from({ length: 18 }, (_, i) => i);
+export const twistMove = makeTable(TWIST_COUNT, ALL_MOVES, decodeTwist, twistOf);
+export const flipMove = makeTable(FLIP_COUNT, ALL_MOVES, decodeFlip, flipOf);
 export const sliceMove = makeTable(SLICE_COUNT, ALL_MOVES, decodeSlice, sliceOf);
 const decodeCornerPerm = (n, c) => { c.cp = unrankPermutation(n, 8); };
 const encodeCornerPerm = c => rankPermutation(c.cp);
 export const cpermMove = makeTable(PERM_COUNT, ALL_MOVES, decodeCornerPerm, encodeCornerPerm);
-export const cpermP2Move = makeTable(PERM_COUNT, PHASE2_MOVES, decodeCornerPerm, encodeCornerPerm);
+export const cpermP2Move = makeTable(PERM_COUNT, G1_MOVES, decodeCornerPerm, encodeCornerPerm);
 
 function decodeUd8(n, c) {
   const p = unrankPermutation(n, 8);
@@ -95,7 +92,7 @@ function decodeUd8(n, c) {
   for (let i = 8; i < 12; i++) c.ep[i] = i;
 }
 function ud8Value(c) { return rankPermutation(c.ep, 8); }
-export const ud8Move = makeTable(PERM_COUNT, PHASE2_MOVES, decodeUd8, ud8Value);
+export const ud8Move = makeTable(PERM_COUNT, G1_MOVES, decodeUd8, ud8Value);
 
 function decodeSlicePerm(n, c) {
   const p = unrankPermutation(n, 4);
@@ -107,10 +104,9 @@ function slicePermValue(c) {
   for (let i = 0; i < 4; i++) p[i] = c.ep[8 + i] - 8;
   return rankPermutation(p, 4);
 }
-export const slicePermMove = makeTable(SLICE_PERM_COUNT, PHASE2_MOVES, decodeSlicePerm, slicePermValue);
+export const slicePermMove = makeTable(SLICE_PERM_COUNT, G1_MOVES, decodeSlicePerm, slicePermValue);
 
 export function cpermOf(c) { return rankPermutation(c.cp); }
 export function ud8Of(c) { return rankPermutation(c.ep, 8); }
 export function slicePermOf(c) { return slicePermValue(c); }
 
-export const tableMoves = { twistMove, flipMove, sliceMove, cpermMove, cpermP2Move, ud8Move, slicePermMove };
