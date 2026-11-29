@@ -22,13 +22,42 @@ node test/score.mjs /path/to/kit/program/scorer/checker   # scores with the kit'
   by an iterative-deepening phase 2, and the total length of any new solution must be strictly shorter than the best
   so far, so the search keeps improving until its budget is spent.
 
-## Determinism and time
+## Budget, robustness and determinism
 
-The search is bounded by a node count (250 million nodes for the whole set, shared evenly; a cube that stops early
-passes its remainder on), never by the clock, so two runs write byte-identical files. Every answer is replayed on the
-cube model before it is written. The 10-cube practice set takes about 10 s on one core.
+- **Per-cube budget** (`src/config.mjs`): the set budget is derived from the contest's rules (60 s wall, 1 CPU, a grader
+  up to 2x slower than the box, about 20 M nodes/s here): 250 M nodes for the set, divided by the number of instances
+  found in `/input`, capped at 40 M per cube. A set holds exactly 10 cubes (the scorer insists), so each gets 25 M;
+  with more cubes each gets less, with fewer, at most 40 M.
+- **Independent cubes**: a cube's answer depends only on that cube and the budget, never on other cubes. (An earlier
+  version passed unused nodes on to later cubes; in practice every cube used its whole share, so it bought nothing.)
+- **Starved budgets**: a cube with no answer yet is searched past its budget (up to 4x, at least 3 M nodes) until the
+  first valid solution exists, then improved within the budget. If the six-view answer fails replay, the search is
+  retried on the plain cube only, with a further 20% of the budget.
+- **Validation**: every cube is checked for format, colour counts, centres, valid pieces, corner twist sum, edge flip
+  sum and permutation parity. A bad cube is reported on stderr and costs no search nodes; its answer file is empty.
+- **Robustness**: each cube runs in its own try/catch, so a missing `cube.txt` or garbage never stops the others.
+- **Determinism**: searches stop on node counts, never the clock or the environment, so two runs write identical
+  files. Every answer is replayed on the cube model before it is written.
+- Searching stops early at 14 moves (`FULL_SCORE_LENGTH`: the shortest scramble, 16, less the par margin, 2, so such a
+  length already earns the full 1,000 points whatever the par).
 
-## Measured (practice set of the kit)
+## Tests
 
-Solution lengths 16, 17, 18, 20, 17, 19, 20, 19, 20, 17 (mean 18.3), score about 728,000 of 1,000,000, against about
-550,000 for the house two-phase baseline (22 moves per cube).
+```sh
+npm test                                   # unit tests: moves, tables, facelet IO and validation, view rotation, solver
+node test/score.mjs --kit <contest kit dir> --scrambles 20 --random 10
+```
+
+`test/score.mjs` scores with the kit's own checker on the practice set, on random 16-18 move scrambles (par = length
+- 2) and on uniformly random cube states (harder than any contest cube), running each set twice to compare outputs.
+The kit path is `--kit` or `MAKEFUN_KIT`.
+
+## Measured (this box, one core)
+
+| set | cubes | mean moves | score |
+| --- | --- | --- | --- |
+| kit practice | 10 | 18.3 | 727,974 (house baseline about 550,000) |
+| random 16-18 move scrambles | 20 | 16.9 | 811,074 |
+| uniformly random states | 10 | 18.8 | all solved |
+
+The practice set takes about 11 s in total (tables about 1 s), so about 22 s at a 2x slower grader.

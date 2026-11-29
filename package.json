@@ -1,0 +1,9 @@
+{
+  "name": "rubiks-cube-solver",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test test/model.test.mjs test/solver.test.mjs",
+    "score": "node test/score.mjs"
+  }
+}
